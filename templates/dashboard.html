@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concrete block monitor</title>
+<style>
+  :root { --bg:#eceef0; --ink:#1d2327; --mute:#5b666e; --card:#fff; --line:#d3d8dc;
+    --ok:#1f7a4d; --ok-bg:#e3f2ea; --watch:#80550a; --watch-bg:#fbefd2; --alert:#b3261e; --alert-bg:#fde7e5; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink); font:16px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:1000px; margin:0 auto; }
+  h1 { font-size:1.4rem; margin:0 0 14px; }
+  h2 { font-size:1.05rem; margin:28px 0 10px; }
+  #banner { padding:18px 20px; border-radius:10px; font-size:1.5rem; font-weight:700; background:var(--card); border:2px solid var(--line); }
+  #banner small { display:block; font-size:.9rem; font-weight:400; color:var(--mute); }
+  .ok { background:var(--ok-bg)!important; border-color:var(--ok)!important; color:var(--ok); }
+  .watch { background:var(--watch-bg)!important; border-color:var(--watch)!important; color:var(--watch); }
+  .alert { background:var(--alert-bg)!important; border-color:var(--alert)!important; color:var(--alert); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-top:14px; }
+  .card { background:var(--card); border:2px solid var(--line); border-radius:10px; padding:14px; }
+  .card .name { color:var(--mute); font-size:.9rem; }
+  .card .val { font-size:2rem; font-weight:700; }
+  .card .val small { font-size:.9rem; font-weight:400; margin-left:4px; color:var(--mute); }
+  .card .rng { font-size:.82rem; color:var(--mute); min-height:2.4em; }
+  .tag { font-weight:700; font-size:.9rem; }
+  .photo { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:16px; align-items:start; }
+  .photo img { width:100%; border-radius:10px; border:2px solid var(--line); background:#ccc; }
+  .big { font-size:2.6rem; font-weight:700; }
+  .strip { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .strip figure { margin:0; width:92px; font-size:.78rem; color:var(--mute); }
+  .strip img { width:100%; border-radius:6px; display:block; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:10px; overflow:hidden; }
+  th, td { padding:8px 10px; text-align:left; border-bottom:1px solid var(--line); font-size:.92rem; }
+  th { color:var(--mute); font-weight:600; }
+  @media (max-width:640px) { .photo { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Concrete block monitor</h1>
+  <div id="banner">Waiting for data<small>Start the NodeMCU and it will appear here.</small></div>
+  <div class="grid" id="cards"></div>
+
+  <h2>Healing progress (camera)</h2>
+  <div class="photo">
+    <img id="photo" alt="Latest photo of the concrete block">
+    <div>
+      <div class="name" style="color:var(--mute)">Healed area in the latest photo</div>
+      <div class="big"><span id="healed">--</span>%</div>
+      <div style="color:var(--mute);font-size:.85rem">Share of the photo with the yellow healed colour. Compare photos taken in the same light.</div>
+    </div>
+  </div>
+  <div class="strip" id="strip"></div>
+
+  <h2>Recent readings</h2>
+  <table>
+    <thead><tr><th>Time</th><th>Temp °C</th><th>Humidity %</th><th>Moisture %</th><th>Vibration/min</th><th>Status</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<script>
+const M = [
+  {k:'temperature', lv:'temperature', name:'Temperature', unit:'°C', rng:'Normal 15 to 40. Alert above 45 or below 5.'},
+  {k:'humidity', lv:'humidity', name:'Humidity', unit:'%', rng:'Normal 30 to 80. Alert above 85.'},
+  {k:'moisture', lv:'moisture', name:'Moisture', unit:'%', rng:'Normal 0 to 59. At 60 and above the healing bacteria wake up.'},
+  {k:'vib_per_min', lv:'vibration', name:'Vibration', unit:'hits/min', rng:'Normal 0 to 2. Alert at 10 or more.'},
+  {k:'health', lv:null, name:'Health score', unit:'/ 100', rng:'100 minus a penalty for each sensor outside its normal range.'}
+];
+const LABEL = {ok:'OK', watch:'WATCH', alert:'ALERT', none:'no data'};
+const $ = id => document.getElementById(id);
+const fmt = v => v == null ? '--' : Math.round(v * 10) / 10;
+
+$('cards').innerHTML = M.map(m =>
+  `<div class="card" id="c-${m.k}"><div class="name">${m.name}</div>
+   <div class="val"><span id="v-${m.k}">--</span><small>${m.unit}</small></div>
+   <div class="rng">${m.rng}</div><div class="tag" id="t-${m.k}">${LABEL.none}</div></div>`).join('');
+
+function setStatus(el, s) { el.classList.remove('ok','watch','alert'); if (s) el.classList.add(s); }
+
+function render(d) {
+  const r = d.readings[0];
+  if (r) {
+    const msg = {ok:'All readings normal', watch:'Some readings are outside normal', alert:'ALERT: buzzer and LED are on'}[r.status];
+    $('banner').innerHTML = msg + '<small>Last reading ' + new Date(r.t * 1000).toLocaleTimeString() + '</small>';
+    setStatus($('banner'), r.status);
+    M.forEach(m => {
+      $('v-' + m.k).textContent = fmt(r[m.k]);
+      const s = m.lv ? r.lv[m.lv] : r.status;
+      $('t-' + m.k).textContent = LABEL[s];
+      setStatus($('c-' + m.k), s);
+      setStatus($('t-' + m.k), s);
+    });
+  }
+  $('rows').innerHTML = d.readings.map(r =>
+    `<tr><td>${new Date(r.t * 1000).toLocaleTimeString()}</td><td>${fmt(r.temperature)}</td><td>${fmt(r.humidity)}</td>
+     <td>${fmt(r.moisture)}</td><td>${r.vib_per_min}</td><td class="tag ${r.status}" style="background:none">${LABEL[r.status]}</td></tr>`).join('');
+  const im = d.images[0];
+  if (im) {
+    $('photo').src = '/static/images/' + im.filename;
+    $('healed').textContent = fmt(im.healed_pct);
+  }
+  $('strip').innerHTML = d.images.map(i =>
+    `<figure><img src="/static/images/${i.filename}" alt=""><span>${fmt(i.healed_pct)}% healed<br>${new Date(i.t * 1000).toLocaleTimeString()}</span></figure>`).join('');
+}
+
+async function tick() {
+  try {
+    const res = await fetch('/api/state');
+    render(await res.json());
+  } catch (e) {
+    $('banner').innerHTML = 'Cannot reach the server<small>Check that python app.py is still running.</small>';
+    setStatus($('banner'), 'watch');
+  }
+}
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>
